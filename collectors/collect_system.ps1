@@ -168,6 +168,7 @@ foreach ($logName in @("System", "Application")) {
             Log=$logName
             LookbackDays=7
             ReturnedCount=$events.Count
+            SampleCapped=($events.Count -ge 250)
             CriticalCount=@($events | Where-Object {$_.Level -eq 1}).Count
             ErrorCount=@($events | Where-Object {$_.Level -eq 2}).Count
             WarningCount=@($events | Where-Object {$_.Level -eq 3}).Count
@@ -182,12 +183,12 @@ $osBuild = $null
 if ($os) { $osBuild = "$($os.Version) (Build $($os.BuildNumber))" }
 
 $data = [ordered]@{
-    schema_version = "1.0.0"
+    schema_version = "1.1.0"
     audit = [ordered]@{
         started_at = $started.ToString("o")
         completed_at = (Get-Date).ToString("o")
         collector = "PC Deep Audit PowerShell Collector"
-        collector_version = "1.0.0"
+        collector_version = "1.1.0"
         powershell_version = $PSVersionTable.PSVersion.ToString()
         is_admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         read_only_policy = $true
@@ -216,7 +217,15 @@ $data = [ordered]@{
     logical_disks = @($logical | Select-Object DeviceID, VolumeName, FileSystem, Size, FreeSpace, DriveType, Status)
     partitions = @($partitions | Select-Object Name, Type, Size, BootPartition, PrimaryPartition, StartingOffset)
     storage_reliability_counters = $storageReliability
-    batteries = @($batteries | Select-Object Name, DeviceID, Status, BatteryStatus, EstimatedChargeRemaining, EstimatedRunTime, DesignVoltage)
+    batteries = @($batteries | ForEach-Object {
+        $runtime = $_.EstimatedRunTime
+        # Win32_Battery uses 71582788 to mean that runtime is unknown.
+        if ($runtime -eq 71582788 -or $runtime -lt 0) { $runtime = $null }
+        [pscustomobject]@{
+            Name=$_.Name; DeviceID=$_.DeviceID; Status=$_.Status; BatteryStatus=$_.BatteryStatus
+            EstimatedChargeRemaining=$_.EstimatedChargeRemaining; EstimatedRunTime=$runtime; DesignVoltage=$_.DesignVoltage
+        }
+    })
     pnp_devices_with_problems = @($pnps | Where-Object {$_.ConfigManagerErrorCode -ne 0 -or $_.Status -ne "OK"} |
         Select-Object Name, Manufacturer, PNPClass, Status, ConfigManagerErrorCode, PNPDeviceID)
     signed_drivers = @($signedDrivers | Select-Object DeviceName, Manufacturer, DriverVersion, DriverDate, InfName, IsSigned, Signer)

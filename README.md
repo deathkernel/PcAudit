@@ -1,6 +1,6 @@
 # PC Deep Audit
 
-A Windows 10/11 read-only diagnostic collector using PowerShell + Python.
+A Windows 10/11 read-only diagnostic collector using PowerShell + Python. Current development version: **1.1.0**.
 
 ## Confirmed design
 - Terminal interface
@@ -53,3 +53,5 @@ A universal health score is intentionally not used as a substitute for diagnosis
 - Driver freshness is not inferred from version numbers alone.
 - Windows Update history and event logs are limited to recent records to keep reports manageable.
 - WMI/CIM providers vary by Windows build and hardware vendor.
+- Battery runtime values reported as unknown by Win32_Battery are normalized to “Not reported”.
+- Event-log counts are capped at the 250 most recent matching records per log and may be sample-limited.
