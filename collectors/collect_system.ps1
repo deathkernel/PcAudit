@@ -71,6 +71,35 @@ $services = Get-SafeCim "Win32_Service"
 $processes = Get-SafeCim "Win32_Process"
 $hotfixes = Get-SafeCim "Win32_QuickFixEngineering"
 
+# Point-in-time memory telemetry from the Windows OS provider (values are KB).
+$memoryUsage = $null
+if ($os) {
+    try {
+        $totalKb = [double]$os.TotalVisibleMemorySize
+        $freeKb = [double]$os.FreePhysicalMemory
+        if ($totalKb -gt 0 -and $freeKb -ge 0 -and $freeKb -le $totalKb) {
+            $usedKb = $totalKb - $freeKb
+            $memoryUsage = [pscustomobject]@{
+                TotalVisibleMemoryKB = [int64]$totalKb
+                AvailablePhysicalMemoryKB = [int64]$freeKb
+                UsedPhysicalMemoryKB = [int64]$usedKb
+                UsedPercent = [math]::Round(($usedKb / $totalKb) * 100, 1)
+                SampledAt = (Get-Date).ToString("o")
+            }
+        }
+    } catch {}
+}
+
+# Keep only selected boot/shutdown event metadata; do not collect event message text.
+$bootReliability = @()
+try {
+    $bootEvents = @(Get-WinEvent -FilterHashtable @{LogName="System"; Id=@(41,6008,1074); StartTime=(Get-Date).AddDays(-30)} -MaxEvents 200 -ErrorAction Stop)
+    $bootReliability = @($bootEvents | Select-Object @{n="TimeCreated";e={$_.TimeCreated.ToString("o")}}, Id, ProviderName, LevelDisplayName)
+} catch {
+    $bootReliability = @([pscustomobject]@{CollectionError=$_.Exception.Message})
+}
+
+
 # Installed applications: read-only registry inventory. Do not collect uninstall commands.
 $installedApps = @()
 $uninstallRoots = @(
@@ -104,7 +133,7 @@ foreach ($key in $runKeys) {
                 $startupItems += [pscustomobject]@{
                     Source=$key
                     Name=$prop.Name
-                    CommandPath=([string]$prop.Value -split ",")[0]
+                    CommandPath=([string]$prop.Value)
                 }
             }
         }
@@ -223,12 +252,12 @@ $osBuild = $null
 if ($os) { $osBuild = "$($os.Version) (Build $($os.BuildNumber))" }
 
 $data = [ordered]@{
-    schema_version = "1.3.0"
+    schema_version = "1.4.0"
     audit = [ordered]@{
         started_at = $started.ToString("o")
         completed_at = (Get-Date).ToString("o")
         collector = "PC Deep Audit PowerShell Collector"
-        collector_version = "1.4.0"
+        collector_version = "1.5.0"
         powershell_version = $PSVersionTable.PSVersion.ToString()
         is_admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         read_only_policy = $true
@@ -253,6 +282,8 @@ $data = [ordered]@{
     motherboard = @($baseboard | Select-Object Manufacturer, Product, Version)
     bios = @($bios | Select-Object Manufacturer, SMBIOSBIOSVersion, ReleaseDate, SMBIOSMajorVersion, SMBIOSMinorVersion)
     memory_modules = @($memory | Select-Object Manufacturer, Capacity, Speed, ConfiguredClockSpeed, FormFactor, DeviceLocator, BankLabel, DataWidth, TotalWidth)
+    memory_usage = $memoryUsage
+    boot_reliability_events = $bootReliability
     disks = @($disks | Select-Object Model, Manufacturer, InterfaceType, MediaType, Size, FirmwareRevision, Status, Partitions)
     logical_disks = @($logical | Select-Object DeviceID, VolumeName, FileSystem, Size, FreeSpace, DriveType, Status)
     partitions = @($partitions | Select-Object Name, Type, Size, BootPartition, PrimaryPartition, StartingOffset)
@@ -299,6 +330,8 @@ $data = [ordered]@{
     event_log_details = $eventDetails
     collection_status = $collectionStatus
     collection_notes = @(
+        "Memory usage is a point-in-time Windows OS provider snapshot, not a sustained pressure measurement.",
+        "Boot reliability events are selected System log IDs 41, 6008 and 1074 from the last 30 days; they are evidence clues, not a complete boot history.",
         "No repair or configuration-changing command was run.",
         "No stress test or benchmark was run.",
         "CPU/GPU temperature may not be exposed by standard Windows providers.",
