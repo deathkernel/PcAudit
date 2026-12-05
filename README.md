@@ -1,6 +1,6 @@
 # PC Deep Audit
 
-A Windows 10/11 read-only diagnostic collector using PowerShell + Python. Current development version: **1.2.0**.
+A Windows 10/11 read-only diagnostic collector using PowerShell + Python. Current development version: **1.3.0**.
 
 ## Confirmed design
 - Terminal interface
@@ -47,6 +47,11 @@ Reports may contain device names, installed application names, local network con
 - `NOT TESTED`: provider unavailable or access denied.
 
 A universal health score is intentionally not used as a substitute for diagnosis. Coverage limits are disclosed.
+
+## Collection coverage
+- Provider-level CIM query results are recorded as `SUCCESS`, `SUCCESS_EMPTY`, or `FAILED` in the JSON evidence.
+- A successful empty query is not treated as a provider failure. Failed queries retain their error message for diagnosis.
+- Older evidence files without provider-level coverage metadata are explicitly marked `NOT TESTED`; their empty sections are not assumed healthy.
 
 ## Known limitations
 - CPU/GPU temperatures and SSD wear may be unavailable through standard Windows providers.

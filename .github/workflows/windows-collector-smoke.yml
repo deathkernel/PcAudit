@@ -25,7 +25,7 @@ jobs:
           .\collectors\collect_system.ps1 -OutputPath .\output\ci-evidence.json
           if (-not $?) { throw "Collector execution failed." }
           $evidence = Get-Content .\output\ci-evidence.json -Raw | ConvertFrom-Json
-          if ($evidence.schema_version -ne "1.1.0") { throw "Unexpected evidence schema version." }
+          if ($evidence.schema_version -ne "1.2.0") { throw "Unexpected evidence schema version." }
           if ($evidence.audit.read_only_policy -ne $true) { throw "Read-only policy marker missing." }
       - name: Generate PDF from collected evidence
         run: python engine/generate_report.py --input output/ci-evidence.json --output-dir output

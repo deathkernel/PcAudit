@@ -7,15 +7,45 @@ param(
 $ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
 
+# Provider-level collection evidence distinguishes an empty result from a failed query.
+$collectionStatus = @()
+
+function Add-CollectionStatus {
+    param(
+        [string]$Provider,
+        [string]$Source,
+        [string]$Status,
+        [int]$RecordCount = 0,
+        [string]$ErrorMessage = $null
+    )
+    $script:collectionStatus += [pscustomobject]@{
+        Provider = $Provider
+        Source = $Source
+        Status = $Status
+        RecordCount = $RecordCount
+        Error = $ErrorMessage
+    }
+}
+
 function Get-SafeCim {
     param([string]$ClassName, [string]$Namespace = "root/cimv2")
-    try { return @(Get-CimInstance -ClassName $ClassName -Namespace $Namespace -ErrorAction Stop) }
-    catch { return @() }
+    try {
+        $records = @(Get-CimInstance -ClassName $ClassName -Namespace $Namespace -ErrorAction Stop)
+        $status = if ($records.Count -gt 0) { "SUCCESS" } else { "SUCCESS_EMPTY" }
+        Add-CollectionStatus -Provider "CIM" -Source "$Namespace/$ClassName" -Status $status -RecordCount $records.Count
+        return $records
+    }
+    catch {
+        Add-CollectionStatus -Provider "CIM" -Source "$Namespace/$ClassName" -Status "FAILED" -ErrorMessage $_.Exception.Message
+        return @()
+    }
 }
 
 $started = Get-Date
-$computer = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
-$os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+$computerRecords = Get-SafeCim "Win32_ComputerSystem"
+$osRecords = Get-SafeCim "Win32_OperatingSystem"
+$computer = $computerRecords | Select-Object -First 1
+$os = $osRecords | Select-Object -First 1
 $cpu = Get-SafeCim "Win32_Processor"
 $gpu = Get-SafeCim "Win32_VideoController"
 $baseboard = Get-SafeCim "Win32_BaseBoard"
@@ -183,12 +213,12 @@ $osBuild = $null
 if ($os) { $osBuild = "$($os.Version) (Build $($os.BuildNumber))" }
 
 $data = [ordered]@{
-    schema_version = "1.1.0"
+    schema_version = "1.2.0"
     audit = [ordered]@{
         started_at = $started.ToString("o")
         completed_at = (Get-Date).ToString("o")
         collector = "PC Deep Audit PowerShell Collector"
-        collector_version = "1.1.0"
+        collector_version = "1.3.0"
         powershell_version = $PSVersionTable.PSVersion.ToString()
         is_admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         read_only_policy = $true
@@ -256,6 +286,7 @@ $data = [ordered]@{
     }
     event_log_summary = $eventSummary
     event_log_details = $eventDetails
+    collection_status = $collectionStatus
     collection_notes = @(
         "No repair or configuration-changing command was run.",
         "No stress test or benchmark was run.",
