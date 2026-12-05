@@ -70,5 +70,6 @@ A universal health score is intentionally not used as a substitute for diagnosis
 
 ## Resource, startup & boot diagnostics (v1.5.0)
 - Physical memory usage is a point-in-time snapshot from Windows total-visible and free-physical-memory counters; high usage is not proof of sustained pressure.
+- Windows-reported last boot time and elapsed uptime at collection start are included when available.
 - Boot reliability evidence samples System event IDs 41 (unexpected power-loss clue), 6008 (unexpected shutdown) and 1074 (planned shutdown) for the last 30 days. Planned shutdowns are kept separate; event evidence does not establish root cause.
 - Startup entries are inventoried for manual review. Missing or unresolved paths are informational clues only and are not malware classifications. No startup entry is disabled.
