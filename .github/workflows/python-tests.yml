@@ -1,0 +1,24 @@
+name: Python report tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  report-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install report dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile report generator
+        run: python -m py_compile engine/generate_report.py
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
