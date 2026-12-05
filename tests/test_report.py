@@ -13,12 +13,16 @@ SPEC.loader.exec_module(REPORT)
 
 def sample_data():
     return {
-        "schema_version": "1.1.0",
+        "schema_version": "1.2.0",
+        "collection_status": [
+            {"Provider": "CIM", "Source": "root/cimv2/Win32_Processor", "Status": "SUCCESS", "RecordCount": 1, "Error": None},
+            {"Provider": "CIM", "Source": "root/cimv2/Win32_BIOS", "Status": "SUCCESS_EMPTY", "RecordCount": 0, "Error": None},
+        ],
         "audit": {
             "started_at": "2026-12-05T12:00:00+05:30",
             "completed_at": "2026-12-05T12:01:00+05:30",
             "is_admin": True,
-            "collector_version": "1.1.0",
+            "collector_version": "1.3.0",
         },
         "system": {
             "manufacturer": "Test Vendor",
@@ -104,6 +108,41 @@ class AnalyzerTests(unittest.TestCase):
         findings, _, counts = REPORT.analyze(data)
         self.assertGreaterEqual(counts["NOT TESTED"], 1)
         self.assertTrue(any(f["severity"] == "NOT TESTED" for f in findings))
+
+    def test_failed_provider_is_reported_separately_from_empty_result(self):
+        data = sample_data()
+        data["collection_status"] = [
+            {"Provider": "CIM", "Source": "root/cimv2/Win32_BIOS", "Status": "FAILED",
+             "RecordCount": 0, "Error": "Access denied"},
+            {"Provider": "CIM", "Source": "root/cimv2/Win32_Processor", "Status": "SUCCESS_EMPTY",
+             "RecordCount": 0, "Error": None},
+        ]
+        findings, checks, counts = REPORT.analyze(data)
+        coverage = next(item for item in checks if item[0] == "Provider collection coverage")
+        self.assertEqual(coverage[1], "NOT TESTED")
+        self.assertTrue(any("provider query" in item["title"] for item in findings))
+        failed = next(item for item in findings if "provider query" in item["title"])
+        self.assertIn("Access denied", failed["evidence"])
+        self.assertEqual(counts["NOT TESTED"] >= 1, True)
+
+    def test_successful_empty_provider_is_not_reported_as_query_failure(self):
+        data = sample_data()
+        data["collection_status"] = [
+            {"Provider": "CIM", "Source": "root/cimv2/Win32_BIOS", "Status": "SUCCESS_EMPTY",
+             "RecordCount": 0, "Error": None},
+        ]
+        findings, checks, _ = REPORT.analyze(data)
+        coverage = next(item for item in checks if item[0] == "Provider collection coverage")
+        self.assertIn("1 succeeded with zero records", coverage[2])
+        self.assertFalse(any("provider query" in item["title"] for item in findings))
+
+    def test_legacy_evidence_without_coverage_metadata_is_explicitly_not_tested(self):
+        data = sample_data()
+        data.pop("collection_status", None)
+        findings, checks, _ = REPORT.analyze(data)
+        coverage = next(item for item in checks if item[0] == "Provider collection coverage")
+        self.assertEqual(coverage[1], "NOT TESTED")
+        self.assertIn("cannot be distinguished", coverage[2])
 
 
 class PdfGenerationTests(unittest.TestCase):
