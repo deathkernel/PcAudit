@@ -1,0 +1,55 @@
+# PC Deep Audit
+
+A Windows 10/11 read-only diagnostic collector using PowerShell + Python.
+
+## Confirmed design
+- Terminal interface
+- Maximum practical diagnostic depth without stress testing
+- Detailed PDF report + raw JSON evidence
+- No repair, cleanup, optimization, driver installation, registry writes, or system configuration changes
+- No network upload or telemetry
+
+## Requirements
+- Windows 10/11
+- Windows PowerShell 5.1 or PowerShell 7+
+- Python 3.10+
+- Python package: `reportlab`
+
+## Run
+1. Extract the repository to a local folder.
+2. Open Command Prompt or PowerShell in the folder.
+3. Install the dependency: `py -m pip install -r requirements.txt`
+4. Run `run_audit.bat`, or execute `./run_audit.ps1` from PowerShell.
+5. Timestamped JSON evidence and PDF reports are written under `output/`.
+
+If the PDF dependency is unavailable, the collector still produces JSON evidence. Install ReportLab and generate the PDF with:
+```powershell
+py -m pip install -r requirements.txt
+py engine/generate_report.py --input output/PC_DEEP_AUDIT_DATA_<timestamp>.json --output-dir output
+```
+
+## Elevation
+Run normally first. Some protected security, storage, or event-log details may be unavailable without Administrator privileges. The program does not automatically elevate itself. Re-run from an elevated terminal only when broader read-only visibility is desired.
+
+## Read-only boundary
+The collector reads system inventory and diagnostic metadata. It does not run stress tests, `sfc /scannow`, DISM repair commands, disk repair, malware removal, cleanup, or configuration changes.
+
+The only intended writes are the tool's own JSON evidence and PDF report files.
+
+## Privacy
+Reports may contain device names, installed application names, local network configuration, event-log messages, and hardware inventory. Keep them private before sharing. The tool does not collect passwords, Wi-Fi keys, browser history, document contents, or personal files, and it does not upload anything.
+
+## Finding classifications
+- `PASS`: check completed and no issue was detected by that check.
+- `WARNING`: a condition may merit review; not necessarily a fault.
+- `CRITICAL`: strong evidence of a potentially serious issue.
+- `INFO`: inventory/context only.
+- `NOT TESTED`: provider unavailable or access denied.
+
+A universal health score is intentionally not used as a substitute for diagnosis. Coverage limits are disclosed.
+
+## Known limitations
+- CPU/GPU temperatures and SSD wear may be unavailable through standard Windows providers.
+- Driver freshness is not inferred from version numbers alone.
+- Windows Update history and event logs are limited to recent records to keep reports manageable.
+- WMI/CIM providers vary by Windows build and hardware vendor.
