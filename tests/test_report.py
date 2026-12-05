@@ -1,0 +1,125 @@
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE_PATH = ROOT / "engine" / "generate_report.py"
+SPEC = importlib.util.spec_from_file_location("pc_audit_report", MODULE_PATH)
+REPORT = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(REPORT)
+
+
+def sample_data():
+    return {
+        "schema_version": "1.0.0",
+        "audit": {
+            "started_at": "2026-12-05T12:00:00+05:30",
+            "completed_at": "2026-12-05T12:01:00+05:30",
+            "is_admin": True,
+            "collector_version": "1.0.0",
+        },
+        "system": {
+            "manufacturer": "Test Vendor",
+            "model": "Test PC",
+            "os_caption": "Microsoft Windows 11",
+            "os_build": "26200",
+            "os_architecture": "64-bit",
+            "total_physical_memory_bytes": 16 * 1024**3,
+        },
+        "cpu": [{
+            "Name": "Test CPU", "NumberOfCores": 6,
+            "NumberOfLogicalProcessors": 12, "MaxClockSpeed": 4000,
+            "CurrentClockSpeed": 2500, "LoadPercentage": 12,
+        }],
+        "gpu": [{
+            "Name": "Test GPU", "AdapterRAM": 4 * 1024**3,
+            "DriverVersion": "1.0", "DriverDate": "20260101",
+            "CurrentHorizontalResolution": 1920,
+            "CurrentVerticalResolution": 1080,
+        }],
+        "memory_modules": [{
+            "DeviceLocator": "DIMM 0", "Capacity": 8 * 1024**3,
+            "Speed": 3200, "ConfiguredClockSpeed": 3200,
+            "Manufacturer": "Test Vendor",
+        }],
+        "disks": [{
+            "Model": "Test SSD", "Size": 512 * 1024**3,
+            "MediaType": "Fixed hard disk media",
+            "InterfaceType": "NVMe", "Status": "OK",
+        }],
+        "logical_disks": [{
+            "DeviceID": "C:", "FileSystem": "NTFS",
+            "Size": 512 * 1024**3, "FreeSpace": 200 * 1024**3,
+            "DriveType": 3,
+        }],
+        "pnp_devices_with_problems": [],
+        "storage_reliability_counters": [],
+        "security": {
+            "defender": {
+                "AntivirusEnabled": True,
+                "RealTimeProtectionEnabled": True,
+            },
+            "firewall_profiles": [{"Name": "Domain", "Enabled": True}],
+            "tpm": {"TpmPresent": True},
+            "secure_boot": True,
+            "bitlocker_volumes": [],
+        },
+        "network": {"adapters": [], "configurations": [], "bluetooth_devices": []},
+        "event_log_summary": [],
+        "event_log_details": [],
+        "installed_applications": [],
+        "startup_items": [],
+        "windows_updates": [],
+        "collection_notes": ["Synthetic test fixture; not a real device."],
+    }
+
+
+class AnalyzerTests(unittest.TestCase):
+    def test_healthy_sample_does_not_create_critical_finding(self):
+        findings, checks, counts = REPORT.analyze(sample_data())
+        self.assertEqual(counts["CRITICAL"], 0)
+        self.assertTrue(checks)
+        self.assertFalse(any(f["severity"] == "CRITICAL" for f in findings))
+
+    def test_disabled_defender_is_critical(self):
+        data = sample_data()
+        data["security"]["defender"]["AntivirusEnabled"] = False
+        findings, _, counts = REPORT.analyze(data)
+        self.assertEqual(counts["CRITICAL"], 1)
+        self.assertTrue(any("Defender antivirus" in f["title"] for f in findings))
+
+    def test_low_free_space_is_flagged(self):
+        data = sample_data()
+        data["logical_disks"][0]["FreeSpace"] = 10 * 1024**3
+        findings, _, counts = REPORT.analyze(data)
+        self.assertGreaterEqual(counts["WARNING"], 1)
+        self.assertTrue(any("Low free space" in f["title"] for f in findings))
+
+    def test_missing_telemetry_is_not_tested_not_healthy(self):
+        data = sample_data()
+        data["security"]["defender"] = None
+        data["storage_reliability_counters"] = []
+        findings, _, counts = REPORT.analyze(data)
+        self.assertGreaterEqual(counts["NOT TESTED"], 1)
+        self.assertTrue(any(f["severity"] == "NOT TESTED" for f in findings))
+
+
+class PdfGenerationTests(unittest.TestCase):
+    def test_generates_nonempty_pdf_from_json_evidence(self):
+        data = sample_data()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_path = root / "evidence.json"
+            output_path = root / "report.pdf"
+            input_path.write_text(json.dumps(data), encoding="utf-8")
+            loaded = json.loads(input_path.read_text(encoding="utf-8"))
+            REPORT.build_pdf(loaded, input_path, output_path)
+            self.assertTrue(output_path.is_file())
+            self.assertGreater(output_path.stat().st_size, 1000)
+            self.assertEqual(output_path.read_bytes()[:5], b"%PDF-")
+
+
+if __name__ == "__main__":
+    unittest.main()
