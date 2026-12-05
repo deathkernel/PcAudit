@@ -15,7 +15,7 @@ try:
 except ImportError:
     raise SystemExit("ReportLab is required. Install it with: py -m pip install -r requirements.txt")
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 
 def safe(value, default="Not available"):
     return default if value is None or value == "" else str(value)
@@ -51,6 +51,29 @@ def analyze(data):
 
     audit, system = data.get("audit", {}), data.get("system", {})
     checks.append(("Collector execution", "PASS", "PowerShell collection completed and JSON was parsed."))
+
+    collection_status = as_list(data.get("collection_status"))
+    if collection_status:
+        succeeded = sum(1 for item in collection_status if item.get("Status") == "SUCCESS")
+        empty = sum(1 for item in collection_status if item.get("Status") == "SUCCESS_EMPTY")
+        failed = [item for item in collection_status if item.get("Status") == "FAILED"]
+        unknown = [item for item in collection_status if item.get("Status") not in ("SUCCESS", "SUCCESS_EMPTY", "FAILED")]
+        checks.append(("Provider collection coverage", "PASS" if not failed and not unknown else "NOT TESTED",
+                       f"{len(collection_status)} provider queries recorded: {succeeded} returned records, {empty} succeeded with zero records, {len(failed)} failed, {len(unknown)} had unknown status."))
+        if failed:
+            add("Audit coverage", "NOT TESTED",
+                f"{len(failed)} diagnostic provider query/queries failed",
+                "A failed query is different from a successful query that returned no records. Review the provider errors before interpreting affected sections.",
+                json.dumps(failed[:30], ensure_ascii=False, default=str),
+                "Check provider availability, permissions and Windows edition; rerun the read-only audit if needed.")
+        if unknown:
+            add("Audit coverage", "NOT TESTED",
+                f"{len(unknown)} provider query/queries have unrecognized status",
+                "The collector returned a status value this report version does not recognize.",
+                json.dumps(unknown[:30], ensure_ascii=False, default=str))
+    else:
+        checks.append(("Provider collection coverage", "NOT TESTED",
+                       "This evidence file has no provider-level collection_status metadata; empty sections cannot be distinguished from failed queries."))
 
     if not audit.get("is_admin", False):
         add("Audit coverage", "WARNING", "Audit ran without Administrator elevation",
