@@ -48,7 +48,12 @@ Reports may contain device names, installed application names, local network con
 
 A universal health score is intentionally not used as a substitute for diagnosis. Coverage limits are disclosed.
 
-## Collection coverage\n- Provider-level CIM query results are recorded as `SUCCESS`, `SUCCESS_EMPTY`, or `FAILED` in the JSON evidence.\n- A successful empty query is not treated as a provider failure. Failed queries retain their error message for diagnosis.\n- Older evidence files without provider-level coverage metadata are explicitly marked `NOT TESTED`; their empty sections are not assumed healthy.\n\n## Known limitations
+## Collection coverage
+- Provider-level CIM query results are recorded as `SUCCESS`, `SUCCESS_EMPTY`, or `FAILED` in the JSON evidence.
+- A successful empty query is not treated as a provider failure. Failed queries retain their error message for diagnosis.
+- Older evidence files without provider-level coverage metadata are explicitly marked `NOT TESTED`; their empty sections are not assumed healthy.
+
+## Known limitations
 - CPU/GPU temperatures and SSD wear may be unavailable through standard Windows providers.
 - Driver freshness is not inferred from version numbers alone.
 - Windows Update history and event logs are limited to recent records to keep reports manageable.
