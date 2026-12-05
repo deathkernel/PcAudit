@@ -516,9 +516,9 @@ def build_pdf(data, input_path, output_path):
     if mem:
         add_section("6. Memory Usage Snapshot", [
             [para("Metric", styles["CellBoldX"]), para("Value", styles["CellBoldX"])],
-            [para("Total visible memory", styles["CellX"]), para(f"{mem["TotalKB"] / 1024 / 1024:.2f} GB", styles["CellX"])],
-            [para("Available physical memory", styles["CellX"]), para(f"{mem["AvailableKB"] / 1024 / 1024:.2f} GB", styles["CellX"])],
-            [para("Used physical memory", styles["CellX"]), para(f"{mem["UsedKB"] / 1024 / 1024:.2f} GB ({mem["UsedPercent"]:.1f}%)", styles["CellX"])],
+            [para("Total visible memory", styles["CellX"]), para(f"{mem['TotalKB'] / 1024 / 1024:.2f} GB", styles["CellX"])],
+            [para("Available physical memory", styles["CellX"]), para(f"{mem['AvailableKB'] / 1024 / 1024:.2f} GB", styles["CellX"])],
+            [para("Used physical memory", styles["CellX"]), para(f"{mem['UsedKB'] / 1024 / 1024:.2f} GB ({mem['UsedPercent']:.1f}%)", styles["CellX"])],
         ], [65*mm, 105*mm])
         story.append(para("Point-in-time sample only; it does not establish sustained memory pressure.", styles["SmallX"]))
     else:
