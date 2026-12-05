@@ -120,7 +120,7 @@ def analyze(data):
         if disabled:
             add("Drivers & devices", "INFO",
                 f"{len(disabled)} device(s) are disabled",
-                "Code 22 means Windows has disabled the device. This may be intentional and is not automatically treated as a fault.",
+                "Code 22 means Windows has disabled the device. It may have been intentionally disabled and is not automatically treated as a fault.",
                 json.dumps(disabled[:20], ensure_ascii=False, default=str),
                 "Confirm whether the device is expected to be enabled before taking any action.")
     else:
