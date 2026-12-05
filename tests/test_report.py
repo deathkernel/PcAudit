@@ -13,7 +13,7 @@ SPEC.loader.exec_module(REPORT)
 
 def sample_data():
     return {
-        "schema_version": "1.0.0",
+        "schema_version": "1.1.0",
         "audit": {
             "started_at": "2026-12-05T12:00:00+05:30",
             "completed_at": "2026-12-05T12:01:00+05:30",
@@ -107,6 +107,25 @@ class AnalyzerTests(unittest.TestCase):
 
 
 class PdfGenerationTests(unittest.TestCase):
+    def test_numeric_zero_firewall_state_is_flagged_disabled(self):
+        data = sample_data()
+        data["security"]["firewall_profiles"] = [{"Name": "Public", "Enabled": 0}]
+        findings, _, counts = REPORT.analyze(data)
+        self.assertGreaterEqual(counts["WARNING"], 1)
+        self.assertTrue(any("firewall profiles are disabled" in f["title"] for f in findings))
+
+    def test_null_tpm_fields_are_not_tested(self):
+        data = sample_data()
+        data["security"]["tpm"] = {"TpmPresent": None, "TpmReady": None}
+        findings, _, counts = REPORT.analyze(data)
+        self.assertTrue(any(f["title"] == "TPM status unavailable" for f in findings))
+        self.assertGreaterEqual(counts["NOT TESTED"], 1)
+
+    def test_wmi_unknown_battery_runtime_is_not_displayed_as_minutes(self):
+        self.assertEqual(REPORT.battery_runtime_display(71582788), "Not reported")
+        self.assertEqual(REPORT.battery_runtime_display(None), "Not reported")
+        self.assertEqual(REPORT.battery_runtime_display(120), "120 min")
+
     def test_generates_nonempty_pdf_from_json_evidence(self):
         data = sample_data()
         with tempfile.TemporaryDirectory() as tmp:
