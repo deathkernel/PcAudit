@@ -1,6 +1,6 @@
 # PC Deep Audit
 
-A Windows 10/11 read-only diagnostic collector using PowerShell + Python. Current development version: **1.1.0**.
+A Windows 10/11 read-only diagnostic collector using PowerShell + Python. Current development version: **1.2.0**.
 
 ## Confirmed design
 - Terminal interface
@@ -55,3 +55,4 @@ A universal health score is intentionally not used as a substitute for diagnosis
 - WMI/CIM providers vary by Windows build and hardware vendor.
 - Battery runtime values reported as unknown by Win32_Battery are normalized to “Not reported”.
 - Event-log counts are capped at the 250 most recent matching records per log and may be sample-limited.
+- Plug and Play Code 22 is reported as a disabled device (informational), not automatically treated as a hardware fault; other known problem codes receive contextual descriptions.
