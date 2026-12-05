@@ -15,7 +15,7 @@ try:
 except ImportError:
     raise SystemExit("ReportLab is required. Install it with: py -m pip install -r requirements.txt")
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 
 def safe(value, default="Not available"):
     return default if value is None or value == "" else str(value)
@@ -56,6 +56,54 @@ def battery_health_metrics(metrics):
             design, full = float(item.get("DesignedCapacity")), float(item.get("FullChargeCapacity"))
             if design > 0 and full > 0: results.append({"InstanceName": item.get("InstanceName"), "DesignedCapacity": design, "FullChargeCapacity": full, "HealthPercent": round(full / design * 100, 1)})
         except (TypeError, ValueError): pass
+    return results
+
+
+def memory_usage_metrics(snapshot):
+    """Validate Windows memory counters and derive a point-in-time usage ratio."""
+    if not isinstance(snapshot, dict):
+        return None
+    try:
+        total = int(snapshot.get("TotalVisibleMemoryKB"))
+        available = int(snapshot.get("AvailablePhysicalMemoryKB"))
+        if total <= 0 or available < 0 or available > total:
+            return None
+        used = total - available
+        return {"TotalKB": total, "AvailableKB": available, "UsedKB": used,
+                "UsedPercent": round(used / total * 100, 1)}
+    except (TypeError, ValueError):
+        return None
+
+def classify_boot_events(events):
+    """Summarize selected Windows shutdown events without treating planned shutdowns as failures."""
+    records = [e for e in as_list(events) if isinstance(e, dict) and not e.get("CollectionError")]
+    counts = {"unexpected_shutdown": 0, "unexpected_power_loss": 0, "planned_shutdown": 0}
+    for event in records:
+        try:
+            event_id = int(event.get("Id"))
+        except (TypeError, ValueError):
+            continue
+        if event_id == 41:
+            counts["unexpected_power_loss"] += 1
+        elif event_id == 6008:
+            counts["unexpected_shutdown"] += 1
+        elif event_id == 1074:
+            counts["planned_shutdown"] += 1
+    return {"counts": counts, "events": records, "collection_error": next((e.get("CollectionError") for e in as_list(events) if isinstance(e, dict) and e.get("CollectionError")), None)}
+
+def classify_startup_items(items):
+    """Classify available startup metadata; never infer malware from names or paths."""
+    results = []
+    for item in as_list(items):
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("ExecutablePath") or item.get("CommandPath") or "").strip().strip('"')
+        status = item.get("PathStatus")
+        if not path:
+            status = status or "Path not resolved"
+        elif status is None:
+            status = "Not checked"
+        results.append({**item, "ExecutablePath": path or None, "PathStatus": status})
     return results
 
 def analyze(data):
@@ -129,6 +177,41 @@ def analyze(data):
     except (TypeError, ValueError):
         add("Hardware", "WARNING", "Installed memory capacity unavailable",
             "Windows did not return a usable total physical memory value.")
+
+
+    memory_snapshot = memory_usage_metrics(data.get("memory_usage"))
+    if memory_snapshot:
+        checks.append(("Memory usage snapshot", "PASS", f"{memory_snapshot['UsedPercent']:.1f}% physical memory in use at collection time."))
+        if memory_snapshot["UsedPercent"] >= 90:
+            add("Performance snapshot", "WARNING", "High physical memory use at collection time",
+                "This single snapshot does not establish sustained memory pressure or a memory leak.",
+                json.dumps(memory_snapshot), "Compare multiple samples during normal workloads and inspect application usage.")
+    else:
+        add("Performance snapshot", "NOT TESTED", "Physical memory usage snapshot unavailable",
+            "Windows did not return a valid total/available physical memory counter pair.")
+
+    boot = classify_boot_events(data.get("boot_reliability_events"))
+    if boot["collection_error"]:
+        add("Reliability", "NOT TESTED", "Boot reliability event query unavailable",
+            "The selected System event query could not be completed.", boot["collection_error"])
+    elif data.get("boot_reliability_events") is None:
+        add("Reliability", "NOT TESTED", "Boot reliability event evidence unavailable",
+            "This evidence file does not contain the selected boot/shutdown event sample.")
+    else:
+        checks.append(("Boot reliability evidence", "PASS", "Selected System event IDs were queried for the last 30 days; planned shutdowns are separated from unexpected events."))
+        unexpected = boot["counts"]["unexpected_shutdown"] + boot["counts"]["unexpected_power_loss"]
+        if unexpected:
+            add("Reliability", "WARNING", f"{unexpected} unexpected shutdown/power event(s) sampled",
+                "Event IDs 41 and 6008 indicate an unexpected shutdown or power-loss clue. They do not identify the root cause by themselves.",
+                json.dumps(boot["counts"]), "Correlate timestamps with power, thermal, driver and user-reported symptoms.")
+
+    startup_classified = classify_startup_items(data.get("startup_items"))
+    unresolved = [x for x in startup_classified if x.get("PathStatus") in ("Missing", "Path not resolved")]
+    if unresolved:
+        add("Startup", "INFO", f"{len(unresolved)} startup entry path(s) need review",
+            "A missing or unresolved executable path is a maintenance clue only; it is not evidence of malware.",
+            json.dumps(unresolved[:30], ensure_ascii=False, default=str),
+            "Verify each entry with its publisher and installation context. No startup item is disabled.")
 
     pnp_issues = as_list(data.get("pnp_devices_with_problems"))
     if pnp_issues:
@@ -429,6 +512,18 @@ def build_pdf(data, input_path, output_path):
                      para(f"{safe(g.get('CurrentHorizontalResolution'))} x {safe(g.get('CurrentVerticalResolution'))}", styles["CellX"])])
     add_section("5. Graphics Inventory", rows, [65*mm, 28*mm, 48*mm, 29*mm])
 
+    mem = memory_usage_metrics(data.get("memory_usage"))
+    if mem:
+        add_section("6. Memory Usage Snapshot", [
+            [para("Metric", styles["CellBoldX"]), para("Value", styles["CellBoldX"])],
+            [para("Total visible memory", styles["CellX"]), para(f"{mem["TotalKB"] / 1024 / 1024:.2f} GB", styles["CellX"])],
+            [para("Available physical memory", styles["CellX"]), para(f"{mem["AvailableKB"] / 1024 / 1024:.2f} GB", styles["CellX"])],
+            [para("Used physical memory", styles["CellX"]), para(f"{mem["UsedKB"] / 1024 / 1024:.2f} GB ({mem["UsedPercent"]:.1f}%)", styles["CellX"])],
+        ], [65*mm, 105*mm])
+        story.append(para("Point-in-time sample only; it does not establish sustained memory pressure.", styles["SmallX"]))
+    else:
+        add_section("6. Memory Usage Snapshot", [])
+
     rows = [[para(x, styles["CellBoldX"]) for x in ("Slot", "Capacity", "Speed / configured", "Manufacturer")]]
     for m in as_list(data.get("memory_modules")):
         rows.append([para(safe(m.get("DeviceLocator")), styles["CellX"]), para(bytes_gb(m.get("Capacity")), styles["CellX"]),
@@ -506,7 +601,15 @@ def build_pdf(data, input_path, output_path):
         ("Service summary", data.get("services_summary", {}), 1200)]:
         story += [para(label, styles["SubX"]), para(json_preview(value, limit), styles["SmallX"])]
 
-    story.append(para("14. Windows Update & Reliability", styles["SectionX"]))
+    boot = classify_boot_events(data.get("boot_reliability_events"))
+    story.append(para("14. Boot & Shutdown Reliability", styles["SectionX"]))
+    story.append(para("Last boot reported by Windows: " + safe(system.get("last_boot_time")), styles["BodyX"]))
+    story.append(para("Selected event counts (last 30 days): " + json_preview(boot["counts"], 1000), styles["BodyX"]))
+    story.append(para("Event ID 41 = Kernel-Power unexpected power-loss clue; 6008 = previous shutdown was unexpected; 1074 = planned process/user initiated shutdown. Counts are sampled evidence, not a root-cause diagnosis.", styles["SmallX"]))
+    story.append(para("Selected boot event records", styles["SubX"]))
+    story.append(para(json_preview(boot["events"][:100], 3000), styles["SmallX"]))
+
+    story.append(para("15. Windows Update & Reliability", styles["SectionX"]))
     for label, value, limit in [
         ("Recent installed hotfixes", data.get("windows_updates", []), 3000),
         ("Event log summary — System/Application, last 7 days", data.get("event_log_summary", []), 2000),
@@ -517,7 +620,7 @@ def build_pdf(data, input_path, output_path):
         story.append(para("Only first 50 event details shown in PDF; JSON retains all returned records.", styles["SmallX"]))
 
     story.append(PageBreak())
-    story.append(para("15. Detailed Findings & Recommendations", styles["SectionX"]))
+    story.append(para("16. Detailed Findings & Recommendations", styles["SectionX"]))
     if not findings:
         story.append(para("No rule-based findings generated. Review coverage and raw JSON; standard providers cannot verify every subsystem.", styles["BodyX"]))
     for f in findings:
@@ -529,7 +632,7 @@ def build_pdf(data, input_path, output_path):
             para("Suggested investigation: " + f["recommendation"], styles["BodyX"])
         ]))
 
-    story += [para("16. Raw Evidence & Methodology", styles["SectionX"]),
+    story += [para("17. Raw Evidence & Methodology", styles["SectionX"]),
               para("The companion JSON file is the authoritative machine-readable record. The PDF may abbreviate long inventories and event messages for readability. Event-log queries are capped at 250 matching records per log, so counts can be sample-limited. Findings are heuristic flags requiring human validation.", styles["BodyX"]),
               para("Source JSON: " + Path(input_path).name, styles["BodyX"]),
               para("Report generator version: " + APP_VERSION, styles["BodyX"])]
