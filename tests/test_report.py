@@ -13,12 +13,12 @@ SPEC.loader.exec_module(REPORT)
 
 def sample_data():
     return {
-        "schema_version": "1.2.0",
+        "schema_version": "1.1.0",
         "audit": {
             "started_at": "2026-12-05T12:00:00+05:30",
             "completed_at": "2026-12-05T12:01:00+05:30",
             "is_admin": True,
-            "collector_version": "1.2.0",
+            "collector_version": "1.1.0",
         },
         "system": {
             "manufacturer": "Test Vendor",
