@@ -259,7 +259,11 @@ foreach ($logName in @("System", "Application")) {
 }
 
 $osBuild = $null
-if ($os) { $osBuild = "$($os.Version) (Build $($os.BuildNumber))" }
+$uptimeSeconds = $null
+if ($os) {
+    $osBuild = "$($os.Version) (Build $($os.BuildNumber))"
+    try { $uptimeSeconds = [math]::Max(0, [math]::Floor(($started - [datetime]$os.LastBootUpTime).TotalSeconds)) } catch {}
+}
 
 $data = [ordered]@{
     schema_version = "1.4.0"
@@ -285,6 +289,7 @@ $data = [ordered]@{
         os_architecture = $os.OSArchitecture
         install_date = $os.InstallDate
         last_boot_time = $os.LastBootUpTime
+        uptime_seconds = $uptimeSeconds
         windows_directory = $os.WindowsDirectory
     }
     cpu = @($cpu | Select-Object Name, Manufacturer, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed, CurrentClockSpeed, LoadPercentage, AddressWidth, DataWidth, SocketDesignation)
