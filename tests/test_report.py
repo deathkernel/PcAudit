@@ -43,8 +43,8 @@ def sample_data():
             "CurrentHorizontalResolution": 1920,
             "CurrentVerticalResolution": 1080,
         }],
-        "memory_usage": {"TotalVisibleMemoryKB": 16000000, "AvailablePhysicalMemoryKB": 1000000, "UsedPhysicalMemoryKB": 15000000, "UsedPercent": 93.8},
-        "boot_reliability_events": [{"Id": 41, "ProviderName": "Microsoft-Windows-Kernel-Power"}, {"Id": 1074, "ProviderName": "User32"}],
+        "memory_usage": {"TotalVisibleMemoryKB": 16000000, "AvailablePhysicalMemoryKB": 8000000, "UsedPhysicalMemoryKB": 8000000, "UsedPercent": 50.0},
+        "boot_reliability_events": [],
         "memory_modules": [{
             "DeviceLocator": "DIMM 0", "Capacity": 8 * 1024**3,
             "Speed": 3200, "ConfiguredClockSpeed": 3200,
@@ -95,6 +95,14 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result["counts"]["unexpected_power_loss"], 1)
         self.assertEqual(result["counts"]["unexpected_shutdown"], 1)
         self.assertEqual(result["counts"]["planned_shutdown"], 1)
+
+    def test_missing_startup_path_is_informational_only(self):
+        data = sample_data()
+        data["startup_items"] = [{"Name": "Old app", "CommandPath": "", "PathStatus": "Path not resolved"}]
+        findings, _, _ = REPORT.analyze(data)
+        finding = next(f for f in findings if "startup entry path" in f["title"])
+        self.assertEqual(finding["severity"], "INFO")
+        self.assertIn("not evidence of malware", finding["detail"])
 
     def test_startup_classification_does_not_infer_malware(self):
         result = REPORT.classify_startup_items([{"Name": "App", "CommandPath": "", "PathStatus": "Path not resolved"}])
