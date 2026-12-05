@@ -18,7 +18,7 @@ def sample_data():
             "started_at": "2026-12-05T12:00:00+05:30",
             "completed_at": "2026-12-05T12:01:00+05:30",
             "is_admin": True,
-            "collector_version": "1.0.0",
+            "collector_version": "1.1.0",
         },
         "system": {
             "manufacturer": "Test Vendor",
@@ -107,6 +107,27 @@ class AnalyzerTests(unittest.TestCase):
 
 
 class PdfGenerationTests(unittest.TestCase):
+    def test_disabled_pnp_device_is_informational_not_a_fault(self):
+        data = sample_data()
+        data["pnp_devices_with_problems"] = [{
+            "Name": "Test platform controller", "Status": "Error",
+            "ConfigManagerErrorCode": 22
+        }]
+        findings, _, counts = REPORT.analyze(data)
+        self.assertEqual(counts["WARNING"], 0)
+        self.assertTrue(any(f["severity"] == "INFO" and "disabled" in f["title"] for f in findings))
+        self.assertIn("intentionally", next(f["detail"] for f in findings if "disabled" in f["title"]))
+
+    def test_device_start_failure_remains_a_warning(self):
+        data = sample_data()
+        data["pnp_devices_with_problems"] = [{
+            "Name": "Test network adapter", "Status": "Error",
+            "ConfigManagerErrorCode": 10
+        }]
+        findings, _, counts = REPORT.analyze(data)
+        self.assertGreaterEqual(counts["WARNING"], 1)
+        self.assertIn("could not start", next(f["evidence"] for f in findings if "driver or hardware problem" in f["title"]))
+
     def test_numeric_zero_firewall_state_is_flagged_disabled(self):
         data = sample_data()
         data["security"]["firewall_profiles"] = [{"Name": "Public", "Enabled": 0}]

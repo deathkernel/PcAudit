@@ -15,7 +15,7 @@ try:
 except ImportError:
     raise SystemExit("ReportLab is required. Install it with: py -m pip install -r requirements.txt")
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 def safe(value, default="Not available"):
     return default if value is None or value == "" else str(value)
@@ -89,10 +89,40 @@ def analyze(data):
 
     pnp_issues = as_list(data.get("pnp_devices_with_problems"))
     if pnp_issues:
-        add("Drivers & devices", "WARNING", f"{len(pnp_issues)} device(s) report a non-OK status",
-            "One or more Plug and Play devices returned a status or Configuration Manager problem code.",
-            json.dumps(pnp_issues[:15], ensure_ascii=False, default=str),
-            "Inspect the named devices in Device Manager. Drivers are not reinstalled or updated.")
+        code_messages = {
+            10: "Windows could not start this device.",
+            14: "The device requires a restart.",
+            19: "The device configuration is incomplete or damaged.",
+            28: "No compatible driver is installed.",
+            31: "Windows could not load the required driver.",
+            39: "The driver may be missing or damaged.",
+            43: "Windows stopped the device after it reported a problem.",
+            52: "Windows could not verify the device driver's digital signature.",
+        }
+        disabled, actionable = [], []
+        for device in pnp_issues:
+            try:
+                code = int(device.get("ConfigManagerErrorCode"))
+            except (TypeError, ValueError):
+                code = None
+            device["ProblemCodeMeaning"] = (
+                "Device is disabled in Windows; this can be intentional." if code == 22
+                else code_messages.get(code, "Windows reported a device status/problem code requiring review.")
+            )
+            (disabled if code == 22 else actionable).append(device)
+
+        if actionable:
+            add("Drivers & devices", "WARNING",
+                f"{len(actionable)} device(s) report a driver or hardware problem",
+                "Configuration Manager codes are interpreted as diagnostic clues, not proof of hardware failure.",
+                json.dumps(actionable[:20], ensure_ascii=False, default=str),
+                "Check the exact device and code in Device Manager. Do not uninstall or update drivers until the device is identified.")
+        if disabled:
+            add("Drivers & devices", "INFO",
+                f"{len(disabled)} device(s) are disabled",
+                "Code 22 means Windows has disabled the device. It may have been intentionally disabled and is not automatically treated as a fault.",
+                json.dumps(disabled[:20], ensure_ascii=False, default=str),
+                "Confirm whether the device is expected to be enabled before taking any action.")
     else:
         checks.append(("Plug and Play device status", "PASS", "No device problem records were returned."))
 
