@@ -1,6 +1,6 @@
 # PC Deep Audit
 
-A Windows 10/11 read-only diagnostic collector using PowerShell + Python. Current development version: **1.4.0**.
+A Windows 10/11 read-only diagnostic collector using PowerShell + Python. Current development version: **1.5.0**.
 
 ## Confirmed design
 - Terminal interface
@@ -66,3 +66,10 @@ A universal health score is intentionally not used as a substitute for diagnosis
 - Battery runtime values reported as unknown by Win32_Battery are normalized to “Not reported”.
 - Event-log counts are capped at the 250 most recent matching records per log and may be sample-limited.
 - Plug and Play Code 22 is reported as a disabled device (informational), not automatically treated as a hardware fault; other known problem codes receive contextual descriptions.
+
+
+## Resource, startup & boot diagnostics (v1.5.0)
+- Physical memory usage is a point-in-time snapshot from Windows total-visible and free-physical-memory counters; high usage is not proof of sustained pressure.
+- Windows-reported last boot time and elapsed uptime at collection start are included when available.
+- Boot reliability evidence samples System event IDs 41 (unexpected power-loss clue), 6008 (unexpected shutdown) and 1074 (planned shutdown) for the last 30 days. Planned shutdowns are kept separate; event evidence does not establish root cause.
+- Startup entries are inventoried for manual review. Missing or unresolved paths are informational clues only and are not malware classifications. No startup entry is disabled.

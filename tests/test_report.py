@@ -13,7 +13,7 @@ SPEC.loader.exec_module(REPORT)
 
 def sample_data():
     return {
-        "schema_version": "1.3.0",
+        "schema_version": "1.4.0",
         "collection_status": [
             {"Provider": "CIM", "Source": "root/cimv2/Win32_Processor", "Status": "SUCCESS", "RecordCount": 1, "Error": None},
             {"Provider": "CIM", "Source": "root/cimv2/Win32_BIOS", "Status": "SUCCESS_EMPTY", "RecordCount": 0, "Error": None},
@@ -43,6 +43,8 @@ def sample_data():
             "CurrentHorizontalResolution": 1920,
             "CurrentVerticalResolution": 1080,
         }],
+        "memory_usage": {"TotalVisibleMemoryKB": 16000000, "AvailablePhysicalMemoryKB": 8000000, "UsedPhysicalMemoryKB": 8000000, "UsedPercent": 50.0},
+        "boot_reliability_events": [],
         "memory_modules": [{
             "DeviceLocator": "DIMM 0", "Capacity": 8 * 1024**3,
             "Speed": 3200, "ConfiguredClockSpeed": 3200,
@@ -82,6 +84,31 @@ def sample_data():
 
 
 class AnalyzerTests(unittest.TestCase):
+    def test_memory_usage_math_and_invalid_values(self):
+        metrics = REPORT.memory_usage_metrics({"TotalVisibleMemoryKB": 1000, "AvailablePhysicalMemoryKB": 250})
+        self.assertEqual(metrics["UsedPercent"], 75.0)
+        self.assertIsNone(REPORT.memory_usage_metrics({"TotalVisibleMemoryKB": 0, "AvailablePhysicalMemoryKB": 0}))
+        self.assertIsNone(REPORT.memory_usage_metrics({"TotalVisibleMemoryKB": 100, "AvailablePhysicalMemoryKB": 101}))
+
+    def test_boot_events_separate_unexpected_and_planned_shutdowns(self):
+        result = REPORT.classify_boot_events([{"Id": 41}, {"Id": 6008}, {"Id": 1074}])
+        self.assertEqual(result["counts"]["unexpected_power_loss"], 1)
+        self.assertEqual(result["counts"]["unexpected_shutdown"], 1)
+        self.assertEqual(result["counts"]["planned_shutdown"], 1)
+
+    def test_missing_startup_path_is_informational_only(self):
+        data = sample_data()
+        data["startup_items"] = [{"Name": "Old app", "CommandPath": "", "PathStatus": "Path not resolved"}]
+        findings, _, _ = REPORT.analyze(data)
+        finding = next(f for f in findings if "startup entry path" in f["title"])
+        self.assertEqual(finding["severity"], "INFO")
+        self.assertIn("not evidence of malware", finding["detail"])
+
+    def test_startup_classification_does_not_infer_malware(self):
+        result = REPORT.classify_startup_items([{"Name": "App", "CommandPath": "", "PathStatus": "Path not resolved"}])
+        self.assertEqual(result[0]["PathStatus"], "Path not resolved")
+        self.assertNotIn("malware", json.dumps(result).lower())
+
     def test_healthy_sample_does_not_create_critical_finding(self):
         findings, checks, counts = REPORT.analyze(sample_data())
         self.assertEqual(counts["CRITICAL"], 0)
@@ -181,6 +208,13 @@ class PdfGenerationTests(unittest.TestCase):
         findings, _, counts = REPORT.analyze(data)
         self.assertTrue(any(f["title"] == "TPM status unavailable" for f in findings))
         self.assertGreaterEqual(counts["NOT TESTED"], 1)
+
+    def test_high_memory_snapshot_is_a_point_in_time_warning(self):
+        data = sample_data()
+        data["memory_usage"] = {"TotalVisibleMemoryKB": 1000, "AvailablePhysicalMemoryKB": 50}
+        findings, _, _ = REPORT.analyze(data)
+        finding = next(f for f in findings if "High physical memory" in f["title"])
+        self.assertIn("single snapshot", finding["detail"])
 
     def test_event_pattern_grouping(self):
         events = [{"Log":"System","ProviderName":"Disk","Id":7,"LevelDisplayName":"Error"} for _ in range(5)]

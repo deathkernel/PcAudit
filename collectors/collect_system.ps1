@@ -71,6 +71,35 @@ $services = Get-SafeCim "Win32_Service"
 $processes = Get-SafeCim "Win32_Process"
 $hotfixes = Get-SafeCim "Win32_QuickFixEngineering"
 
+# Point-in-time memory telemetry from the Windows OS provider (values are KB).
+$memoryUsage = $null
+if ($os) {
+    try {
+        $totalKb = [double]$os.TotalVisibleMemorySize
+        $freeKb = [double]$os.FreePhysicalMemory
+        if ($totalKb -gt 0 -and $freeKb -ge 0 -and $freeKb -le $totalKb) {
+            $usedKb = $totalKb - $freeKb
+            $memoryUsage = [pscustomobject]@{
+                TotalVisibleMemoryKB = [int64]$totalKb
+                AvailablePhysicalMemoryKB = [int64]$freeKb
+                UsedPhysicalMemoryKB = [int64]$usedKb
+                UsedPercent = [math]::Round(($usedKb / $totalKb) * 100, 1)
+                SampledAt = (Get-Date).ToString("o")
+            }
+        }
+    } catch {}
+}
+
+# Keep only selected boot/shutdown event metadata; do not collect event message text.
+$bootReliability = @()
+try {
+    $bootEvents = @(Get-WinEvent -FilterHashtable @{LogName="System"; Id=@(41,6008,1074); StartTime=(Get-Date).AddDays(-30)} -MaxEvents 200 -ErrorAction Stop)
+    $bootReliability = @($bootEvents | Select-Object @{n="TimeCreated";e={$_.TimeCreated.ToString("o")}}, Id, ProviderName, LevelDisplayName)
+} catch {
+    $bootReliability = @([pscustomobject]@{CollectionError=$_.Exception.Message})
+}
+
+
 # Installed applications: read-only registry inventory. Do not collect uninstall commands.
 $installedApps = @()
 $uninstallRoots = @(
@@ -89,7 +118,21 @@ foreach ($root in $uninstallRoots) {
     } catch {}
 }
 
-# Startup inventory: names and executable paths only; omit command-line arguments.
+# Startup inventory: retain executable path only; never persist command-line arguments.
+function Get-StartupExecutablePath {
+    param([string]$Command)
+    if ([string]::IsNullOrWhiteSpace($Command)) { return $null }
+    $expanded = [Environment]::ExpandEnvironmentVariables($Command.Trim())
+    if ($expanded -match '^"([^"\r\n]+\.exe)"') { return $matches[1] }
+    if ($expanded -match '^(.+?\.exe)(?:\s|$)') { return $matches[1].Trim().Trim('"') }
+    return $null
+}
+function New-StartupRecord {
+    param([string]$Source, [string]$Name, [string]$Command)
+    $exe = Get-StartupExecutablePath $Command
+    $status = if (-not $exe) { "Path not resolved" } elseif (Test-Path -LiteralPath $exe -PathType Leaf) { "Present" } else { "Missing" }
+    [pscustomobject]@{ Source=$Source; Name=$Name; CommandPath=$Command; ExecutablePath=$exe; PathStatus=$status }
+}
 $startupItems = @()
 $runKeys = @(
     "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -101,11 +144,7 @@ foreach ($key in $runKeys) {
         $props = Get-ItemProperty -Path $key -ErrorAction Stop
         foreach ($prop in $props.PSObject.Properties) {
             if ($prop.Name -notmatch "^PS") {
-                $startupItems += [pscustomobject]@{
-                    Source=$key
-                    Name=$prop.Name
-                    CommandPath=([string]$prop.Value -split ",")[0]
-                }
+                $startupItems += New-StartupRecord -Source $key -Name $prop.Name -Command ([string]$prop.Value)
             }
         }
     } catch {}
@@ -118,7 +157,7 @@ foreach ($folder in $startupFolders) {
     try {
         Get-ChildItem -LiteralPath $folder -File -ErrorAction SilentlyContinue |
             ForEach-Object {
-                $startupItems += [pscustomobject]@{Source=$folder;Name=$_.Name;CommandPath=$_.FullName}
+                $startupItems += [pscustomobject]@{Source=$folder;Name=$_.Name;CommandPath=$_.FullName;ExecutablePath=$_.FullName;PathStatus="Present"}
             }
     } catch {}
 }
@@ -220,15 +259,19 @@ foreach ($logName in @("System", "Application")) {
 }
 
 $osBuild = $null
-if ($os) { $osBuild = "$($os.Version) (Build $($os.BuildNumber))" }
+$uptimeSeconds = $null
+if ($os) {
+    $osBuild = "$($os.Version) (Build $($os.BuildNumber))"
+    try { $uptimeSeconds = [math]::Max(0, [math]::Floor(($started - [datetime]$os.LastBootUpTime).TotalSeconds)) } catch {}
+}
 
 $data = [ordered]@{
-    schema_version = "1.3.0"
+    schema_version = "1.4.0"
     audit = [ordered]@{
         started_at = $started.ToString("o")
         completed_at = (Get-Date).ToString("o")
         collector = "PC Deep Audit PowerShell Collector"
-        collector_version = "1.4.0"
+        collector_version = "1.5.0"
         powershell_version = $PSVersionTable.PSVersion.ToString()
         is_admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         read_only_policy = $true
@@ -246,6 +289,7 @@ $data = [ordered]@{
         os_architecture = $os.OSArchitecture
         install_date = $os.InstallDate
         last_boot_time = $os.LastBootUpTime
+        uptime_seconds = $uptimeSeconds
         windows_directory = $os.WindowsDirectory
     }
     cpu = @($cpu | Select-Object Name, Manufacturer, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed, CurrentClockSpeed, LoadPercentage, AddressWidth, DataWidth, SocketDesignation)
@@ -253,6 +297,8 @@ $data = [ordered]@{
     motherboard = @($baseboard | Select-Object Manufacturer, Product, Version)
     bios = @($bios | Select-Object Manufacturer, SMBIOSBIOSVersion, ReleaseDate, SMBIOSMajorVersion, SMBIOSMinorVersion)
     memory_modules = @($memory | Select-Object Manufacturer, Capacity, Speed, ConfiguredClockSpeed, FormFactor, DeviceLocator, BankLabel, DataWidth, TotalWidth)
+    memory_usage = $memoryUsage
+    boot_reliability_events = $bootReliability
     disks = @($disks | Select-Object Model, Manufacturer, InterfaceType, MediaType, Size, FirmwareRevision, Status, Partitions)
     logical_disks = @($logical | Select-Object DeviceID, VolumeName, FileSystem, Size, FreeSpace, DriveType, Status)
     partitions = @($partitions | Select-Object Name, Type, Size, BootPartition, PrimaryPartition, StartingOffset)
@@ -299,6 +345,8 @@ $data = [ordered]@{
     event_log_details = $eventDetails
     collection_status = $collectionStatus
     collection_notes = @(
+        "Memory usage is a point-in-time Windows OS provider snapshot, not a sustained pressure measurement.",
+        "Boot reliability events are selected System log IDs 41, 6008 and 1074 from the last 30 days; they are evidence clues, not a complete boot history.",
         "No repair or configuration-changing command was run.",
         "No stress test or benchmark was run.",
         "CPU/GPU temperature may not be exposed by standard Windows providers.",
