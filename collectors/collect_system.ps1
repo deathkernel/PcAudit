@@ -55,6 +55,16 @@ $disks = Get-SafeCim "Win32_DiskDrive"
 $logical = Get-SafeCim "Win32_LogicalDisk"
 $partitions = Get-SafeCim "Win32_DiskPartition"
 $batteries = Get-SafeCim "Win32_Battery"
+$batteryStatic = Get-SafeCim "BatteryStaticData" "root/wmi"
+$batteryFull = Get-SafeCim "BatteryFullChargedCapacity" "root/wmi"
+$batteryCapacityMetrics = @()
+foreach ($static in $batteryStatic) {
+    $full = $batteryFull | Where-Object { $_.InstanceName -eq $static.InstanceName } | Select-Object -First 1
+    $design = 0; $fullCharge = 0
+    try { $design = [int64]$static.DesignedCapacity } catch {}
+    try { if ($full) { $fullCharge = [int64]$full.FullChargedCapacity } } catch {}
+    if ($design -gt 0 -and $fullCharge -gt 0) { $batteryCapacityMetrics += [pscustomobject]@{ InstanceName=$static.InstanceName; DesignedCapacity=$design; FullChargeCapacity=$fullCharge } }
+}
 $pnps = Get-SafeCim "Win32_PnPEntity"
 $signedDrivers = Get-SafeCim "Win32_PnPSignedDriver"
 $services = Get-SafeCim "Win32_Service"
@@ -213,12 +223,12 @@ $osBuild = $null
 if ($os) { $osBuild = "$($os.Version) (Build $($os.BuildNumber))" }
 
 $data = [ordered]@{
-    schema_version = "1.2.0"
+    schema_version = "1.3.0"
     audit = [ordered]@{
         started_at = $started.ToString("o")
         completed_at = (Get-Date).ToString("o")
         collector = "PC Deep Audit PowerShell Collector"
-        collector_version = "1.3.0"
+        collector_version = "1.4.0"
         powershell_version = $PSVersionTable.PSVersion.ToString()
         is_admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
         read_only_policy = $true
@@ -247,6 +257,7 @@ $data = [ordered]@{
     logical_disks = @($logical | Select-Object DeviceID, VolumeName, FileSystem, Size, FreeSpace, DriveType, Status)
     partitions = @($partitions | Select-Object Name, Type, Size, BootPartition, PrimaryPartition, StartingOffset)
     storage_reliability_counters = $storageReliability
+    battery_capacity_metrics = $batteryCapacityMetrics
     batteries = @($batteries | ForEach-Object {
         $runtime = $_.EstimatedRunTime
         # Win32_Battery uses 71582788 to mean that runtime is unknown.
