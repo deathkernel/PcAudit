@@ -118,7 +118,21 @@ foreach ($root in $uninstallRoots) {
     } catch {}
 }
 
-# Startup inventory: names and executable paths only; omit command-line arguments.
+# Startup inventory: retain executable path only; never persist command-line arguments.
+function Get-StartupExecutablePath {
+    param([string]$Command)
+    if ([string]::IsNullOrWhiteSpace($Command)) { return $null }
+    $expanded = [Environment]::ExpandEnvironmentVariables($Command.Trim())
+    if ($expanded -match '^"([^"\r\n]+\.exe)"') { return $matches[1] }
+    if ($expanded -match '^(.+?\.exe)(?:\s|$)') { return $matches[1].Trim().Trim('"') }
+    return $null
+}
+function New-StartupRecord {
+    param([string]$Source, [string]$Name, [string]$Command)
+    $exe = Get-StartupExecutablePath $Command
+    $status = if (-not $exe) { "Path not resolved" } elseif (Test-Path -LiteralPath $exe -PathType Leaf) { "Present" } else { "Missing" }
+    [pscustomobject]@{ Source=$Source; Name=$Name; CommandPath=$Command; ExecutablePath=$exe; PathStatus=$status }
+}
 $startupItems = @()
 $runKeys = @(
     "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -130,11 +144,7 @@ foreach ($key in $runKeys) {
         $props = Get-ItemProperty -Path $key -ErrorAction Stop
         foreach ($prop in $props.PSObject.Properties) {
             if ($prop.Name -notmatch "^PS") {
-                $startupItems += [pscustomobject]@{
-                    Source=$key
-                    Name=$prop.Name
-                    CommandPath=([string]$prop.Value)
-                }
+                $startupItems += New-StartupRecord -Source $key -Name $prop.Name -Command ([string]$prop.Value)
             }
         }
     } catch {}
@@ -147,7 +157,7 @@ foreach ($folder in $startupFolders) {
     try {
         Get-ChildItem -LiteralPath $folder -File -ErrorAction SilentlyContinue |
             ForEach-Object {
-                $startupItems += [pscustomobject]@{Source=$folder;Name=$_.Name;CommandPath=$_.FullName}
+                $startupItems += [pscustomobject]@{Source=$folder;Name=$_.Name;CommandPath=$_.FullName;ExecutablePath=$_.FullName;PathStatus="Present"}
             }
     } catch {}
 }
