@@ -596,7 +596,7 @@ def build_pdf(data, input_path, output_path):
     story.append(PageBreak())
     story.append(para("13. Startup, Processes & Services", styles["SectionX"]))
     for label, value, limit in [
-        ("Startup entries", data.get("startup_items", []), 4000),
+        ("Startup entries — source, executable path and path status", classify_startup_items(data.get("startup_items")), 4500),
         ("Process summary", data.get("processes_summary", {}), 2500),
         ("Service summary", data.get("services_summary", {}), 1200)]:
         story += [para(label, styles["SubX"]), para(json_preview(value, limit), styles["SmallX"])]
@@ -604,6 +604,11 @@ def build_pdf(data, input_path, output_path):
     boot = classify_boot_events(data.get("boot_reliability_events"))
     story.append(para("14. Boot & Shutdown Reliability", styles["SectionX"]))
     story.append(para("Last boot reported by Windows: " + safe(system.get("last_boot_time")), styles["BodyX"]))
+    try:
+        uptime = int(system.get("uptime_seconds"))
+        story.append(para(f"Uptime at collection start: {uptime // 86400} days, {(uptime % 86400) // 3600} hours, {(uptime % 3600) // 60} minutes", styles["BodyX"]))
+    except (TypeError, ValueError):
+        story.append(para("Uptime duration: Not available", styles["BodyX"]))
     story.append(para("Selected event counts (last 30 days): " + json_preview(boot["counts"], 1000), styles["BodyX"]))
     story.append(para("Event ID 41 = Kernel-Power unexpected power-loss clue; 6008 = previous shutdown was unexpected; 1074 = planned process/user initiated shutdown. Counts are sampled evidence, not a root-cause diagnosis.", styles["SmallX"]))
     story.append(para("Selected boot event records", styles["SubX"]))
