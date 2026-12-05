@@ -15,7 +15,7 @@ try:
 except ImportError:
     raise SystemExit("ReportLab is required. Install it with: py -m pip install -r requirements.txt")
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 def safe(value, default="Not available"):
     return default if value is None or value == "" else str(value)
@@ -28,6 +28,15 @@ def bytes_gb(value):
 
 def as_list(value):
     return value if isinstance(value, list) else ([] if value is None else [value])
+
+def battery_runtime_display(value):
+    try:
+        minutes = int(value)
+        if minutes == 71582788 or minutes < 0:
+            return "Not reported"
+        return f"{minutes} min"
+    except (TypeError, ValueError):
+        return "Not reported"
 
 def analyze(data):
     findings, checks = [], []
@@ -150,7 +159,7 @@ def analyze(data):
 
     firewall = as_list(security.get("firewall_profiles"))
     if firewall:
-        disabled = [p for p in firewall if p.get("Enabled") is False]
+        disabled = [p for p in firewall if p.get("Enabled") is False or p.get("Enabled") == 0 or str(p.get("Enabled")).strip().lower() in ("false", "disabled")]
         if disabled:
             add("Security", "WARNING", "One or more firewall profiles are disabled",
                 "Windows Firewall reports a disabled profile.", json.dumps(disabled, default=str),
@@ -173,8 +182,9 @@ def analyze(data):
     if isinstance(tpm, dict) and tpm.get("TpmPresent") is False:
         add("Security", "WARNING", "TPM not detected", "Windows reports no TPM present.",
             json.dumps(tpm, default=str), "Check firmware and Windows security requirements; no setting is changed.")
-    elif tpm is None:
-        add("Security", "NOT TESTED", "TPM status unavailable", "Get-Tpm did not return data.")
+    elif not isinstance(tpm, dict) or tpm.get("TpmPresent") is None:
+        add("Security", "NOT TESTED", "TPM status unavailable",
+            "The TPM provider returned no usable TpmPresent value; null fields are not treated as a healthy TPM.")
 
     for vol in as_list(security.get("bitlocker_volumes")):
         if str(vol.get("ProtectionStatus", "")).lower() in ("off", "0"):
@@ -203,14 +213,15 @@ def analyze(data):
                 "The event provider returned an error.", str(summary.get("Error")))
         else:
             critical, errors = summary.get("CriticalCount") or 0, summary.get("ErrorCount") or 0
+            sample_note = " Counts are limited to the 250 most recent matching records." if summary.get("SampleCapped") else ""
             if critical:
                 add("Reliability", "WARNING", f"{critical} critical {summary.get('Log')} event(s) in last 7 days",
-                    "Critical records may include expected application or driver events; inspect individual entries.",
+                    "Critical records may include expected application or driver events; inspect individual entries." + sample_note,
                     json.dumps(summary, default=str),
                     "Correlate event IDs, providers, timestamps and recurrence with symptoms.")
             elif errors:
                 add("Reliability", "INFO", f"{errors} error-level {summary.get('Log')} event(s) in last 7 days",
-                    "A count alone does not establish a system fault.", json.dumps(summary, default=str),
+                    "A count alone does not establish a system fault." + sample_note, json.dumps(summary, default=str),
                     "Review repeated events and correlate them with symptoms.")
 
     severity_order = {"CRITICAL": 0, "WARNING": 1, "NOT TESTED": 2, "INFO": 3}
@@ -353,7 +364,7 @@ def build_pdf(data, input_path, output_path):
     rows = [[para(x, styles["CellBoldX"]) for x in ("Battery", "Status", "Charge", "Estimated runtime")]]
     for b in as_list(data.get("batteries")):
         rows.append([para(safe(b.get("Name")), styles["CellX"]), para(safe(b.get("Status")), styles["CellX"]),
-                     para(safe(b.get("EstimatedChargeRemaining")), styles["CellX"]), para(safe(b.get("EstimatedRunTime")), styles["CellX"])])
+                     para(safe(b.get("EstimatedChargeRemaining")), styles["CellX"]), para(battery_runtime_display(b.get("EstimatedRunTime")), styles["CellX"])])
     add_section("8. Battery Diagnostics", rows, [65*mm, 35*mm, 30*mm, 40*mm])
     story.append(para("Generic battery CIM data may not expose design capacity or full-charge capacity; battery wear is not calculated when those measurements are absent.", styles["SmallX"]))
 
@@ -423,7 +434,7 @@ def build_pdf(data, input_path, output_path):
         ]))
 
     story += [para("16. Raw Evidence & Methodology", styles["SectionX"]),
-              para("The companion JSON file is the authoritative machine-readable record. The PDF may abbreviate long inventories and event messages for readability. Findings are heuristic flags requiring human validation.", styles["BodyX"]),
+              para("The companion JSON file is the authoritative machine-readable record. The PDF may abbreviate long inventories and event messages for readability. Event-log queries are capped at 250 matching records per log, so counts can be sample-limited. Findings are heuristic flags requiring human validation.", styles["BodyX"]),
               para("Source JSON: " + Path(input_path).name, styles["BodyX"]),
               para("Report generator version: " + APP_VERSION, styles["BodyX"])]
 
