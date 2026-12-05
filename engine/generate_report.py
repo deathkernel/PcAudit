@@ -15,7 +15,7 @@ try:
 except ImportError:
     raise SystemExit("ReportLab is required. Install it with: py -m pip install -r requirements.txt")
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 def safe(value, default="Not available"):
     return default if value is None or value == "" else str(value)
@@ -37,6 +37,26 @@ def battery_runtime_display(value):
         return f"{minutes} min"
     except (TypeError, ValueError):
         return "Not reported"
+
+def summarize_event_patterns(events):
+    """Group sampled Windows events by log, provider, event ID and level."""
+    groups = {}
+    for event in as_list(events):
+        key = (safe(event.get("Log"), "Unknown log"), safe(event.get("ProviderName"), "Unknown provider"), safe(event.get("Id"), "Unknown ID"), safe(event.get("LevelDisplayName"), "Unknown level"))
+        item = groups.setdefault(key, {"Log": key[0], "Provider": key[1], "EventID": key[2], "Level": key[3], "Count": 0, "Latest": None})
+        item["Count"] += 1
+        stamp = event.get("TimeCreated")
+        if stamp and (item["Latest"] is None or str(stamp) > str(item["Latest"])): item["Latest"] = stamp
+    return sorted(groups.values(), key=lambda x: (-x["Count"], x["Log"], x["Provider"]))[:30]
+
+def battery_health_metrics(metrics):
+    results = []
+    for item in as_list(metrics):
+        try:
+            design, full = float(item.get("DesignedCapacity")), float(item.get("FullChargeCapacity"))
+            if design > 0 and full > 0: results.append({"InstanceName": item.get("InstanceName"), "DesignedCapacity": design, "FullChargeCapacity": full, "HealthPercent": round(full / design * 100, 1)})
+        except (TypeError, ValueError): pass
+    return results
 
 def analyze(data):
     findings, checks = [], []
@@ -180,6 +200,13 @@ def analyze(data):
             except (TypeError, ValueError):
                 pass
 
+    for counter in reliability:
+        try:
+            temperature = counter.get("Temperature")
+            if temperature is not None and float(temperature) >= 70:
+                add("Storage", "WARNING", "Elevated storage temperature reported", "Provider reports temperature at or above 70°C; validate sensor units and vendor thresholds.", json.dumps(counter, ensure_ascii=False, default=str))
+        except (TypeError, ValueError): pass
+
     for volume in as_list(data.get("logical_disks")):
         if str(volume.get("DriveType")) == "3":
             try:
@@ -277,6 +304,21 @@ def analyze(data):
                     "A count alone does not establish a system fault." + sample_note, json.dumps(summary, default=str),
                     "Review repeated events and correlate them with symptoms.")
 
+    event_patterns = summarize_event_patterns(data.get("event_log_details"))
+    for pattern in event_patterns:
+        if pattern["Count"] >= 5:
+            add("Reliability", "INFO", f"Repeated event pattern: {pattern['Provider']} / ID {pattern['EventID']}",
+                f"{pattern['Count']} sampled {pattern['Level']} events share the same log, provider and event ID. Recurrence is a review clue, not proof of failure.",
+                json.dumps(pattern, ensure_ascii=False, default=str), "Correlate timestamps with symptoms and inspect raw event messages.")
+    capacity_metrics = battery_health_metrics(data.get("battery_capacity_metrics"))
+    for metric in capacity_metrics:
+        health = metric["HealthPercent"]
+        if health < 60:
+            add("Battery", "WARNING", "Battery full-charge capacity is substantially below design capacity", "Optional Windows provider reports less than 60% of design capacity; this is not a runtime prediction.", json.dumps(metric, default=str))
+        elif health < 80:
+            add("Battery", "INFO", "Battery capacity is below 80% of design capacity", "Capacity degradation is reported; this alone does not establish a fault.", json.dumps(metric, default=str))
+    if not capacity_metrics:
+        add("Battery", "NOT TESTED", "Battery design/full-charge capacity unavailable", "Optional root/wmi providers did not return a matched positive capacity pair; battery health was not calculated.")
     severity_order = {"CRITICAL": 0, "WARNING": 1, "NOT TESTED": 2, "INFO": 3}
     findings.sort(key=lambda f: severity_order.get(f["severity"], 9))
     counts = {s: sum(1 for f in findings if f["severity"] == s)
@@ -419,7 +461,7 @@ def build_pdf(data, input_path, output_path):
         rows.append([para(safe(b.get("Name")), styles["CellX"]), para(safe(b.get("Status")), styles["CellX"]),
                      para(safe(b.get("EstimatedChargeRemaining")), styles["CellX"]), para(battery_runtime_display(b.get("EstimatedRunTime")), styles["CellX"])])
     add_section("8. Battery Diagnostics", rows, [65*mm, 35*mm, 30*mm, 40*mm])
-    story.append(para("Generic battery CIM data may not expose design capacity or full-charge capacity; battery wear is not calculated when those measurements are absent.", styles["SmallX"]))
+    story.append(para("Battery capacity health is calculated only when matched positive design and full-charge capacity values are returned by optional Windows providers. Otherwise it is marked NOT TESTED.", styles["SmallX"]))
 
     story.append(para("9. Firmware & Motherboard", styles["SectionX"]))
     story.append(para("Motherboard: " + json_preview(data.get("motherboard", []), 1200), styles["SmallX"]))
@@ -468,6 +510,7 @@ def build_pdf(data, input_path, output_path):
     for label, value, limit in [
         ("Recent installed hotfixes", data.get("windows_updates", []), 3000),
         ("Event log summary — System/Application, last 7 days", data.get("event_log_summary", []), 2000),
+        ("Repeated event patterns — grouped sample", summarize_event_patterns(data.get("event_log_details")), 2500),
         ("Selected event details", as_list(data.get("event_log_details"))[:50], 5000)]:
         story += [para(label, styles["SubX"]), para(json_preview(value, limit), styles["SmallX"])]
     if len(as_list(data.get("event_log_details"))) > 50:

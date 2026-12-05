@@ -1,6 +1,6 @@
 # PC Deep Audit
 
-A Windows 10/11 read-only diagnostic collector using PowerShell + Python. Current development version: **1.3.0**.
+A Windows 10/11 read-only diagnostic collector using PowerShell + Python. Current development version: **1.4.0**.
 
 ## Confirmed design
 - Terminal interface
@@ -52,6 +52,11 @@ A universal health score is intentionally not used as a substitute for diagnosis
 - Provider-level CIM query results are recorded as `SUCCESS`, `SUCCESS_EMPTY`, or `FAILED` in the JSON evidence.
 - A successful empty query is not treated as a provider failure. Failed queries retain their error message for diagnosis.
 - Older evidence files without provider-level coverage metadata are explicitly marked `NOT TESTED`; their empty sections are not assumed healthy.
+
+## Reliability and health interpretation
+- Event records are grouped by log, provider, event ID and level to surface repeated patterns; recurrence is a review clue, not proof of a fault.
+- Battery health percentage is calculated only when matched positive design and full-charge capacity values are returned by optional `root/wmi` providers. Missing values remain NOT TESTED.
+- Storage temperatures at or above 70°C are flagged for validation; sensor units and vendor thresholds may differ.
 
 ## Known limitations
 - CPU/GPU temperatures and SSD wear may be unavailable through standard Windows providers.

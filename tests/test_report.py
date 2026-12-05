@@ -13,7 +13,7 @@ SPEC.loader.exec_module(REPORT)
 
 def sample_data():
     return {
-        "schema_version": "1.2.0",
+        "schema_version": "1.3.0",
         "collection_status": [
             {"Provider": "CIM", "Source": "root/cimv2/Win32_Processor", "Status": "SUCCESS", "RecordCount": 1, "Error": None},
             {"Provider": "CIM", "Source": "root/cimv2/Win32_BIOS", "Status": "SUCCESS_EMPTY", "RecordCount": 0, "Error": None},
@@ -22,7 +22,7 @@ def sample_data():
             "started_at": "2026-12-05T12:00:00+05:30",
             "completed_at": "2026-12-05T12:01:00+05:30",
             "is_admin": True,
-            "collector_version": "1.3.0",
+            "collector_version": "1.4.0",
         },
         "system": {
             "manufacturer": "Test Vendor",
@@ -73,6 +73,7 @@ def sample_data():
         "network": {"adapters": [], "configurations": [], "bluetooth_devices": []},
         "event_log_summary": [],
         "event_log_details": [],
+        "battery_capacity_metrics": [],
         "installed_applications": [],
         "startup_items": [],
         "windows_updates": [],
@@ -180,6 +181,17 @@ class PdfGenerationTests(unittest.TestCase):
         findings, _, counts = REPORT.analyze(data)
         self.assertTrue(any(f["title"] == "TPM status unavailable" for f in findings))
         self.assertGreaterEqual(counts["NOT TESTED"], 1)
+
+    def test_event_pattern_grouping(self):
+        events = [{"Log":"System","ProviderName":"Disk","Id":7,"LevelDisplayName":"Error"} for _ in range(5)]
+        self.assertEqual(REPORT.summarize_event_patterns(events)[0]["Count"], 5)
+
+    def test_battery_health_capacity_ratio(self):
+        result = REPORT.battery_health_metrics([{"DesignedCapacity":50000,"FullChargeCapacity":30000}])
+        self.assertEqual(result[0]["HealthPercent"], 60.0)
+
+    def test_invalid_battery_capacity_is_not_calculated(self):
+        self.assertEqual(REPORT.battery_health_metrics([{"DesignedCapacity":0,"FullChargeCapacity":100}]), [])
 
     def test_wmi_unknown_battery_runtime_is_not_displayed_as_minutes(self):
         self.assertEqual(REPORT.battery_runtime_display(71582788), "Not reported")

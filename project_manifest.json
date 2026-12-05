@@ -1,6 +1,6 @@
 {
   "project": "PC Deep Audit",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "interface": "terminal",
   "architecture": "PowerShell collector + Python analysis/PDF",
   "audit_depth": "maximum practical read-only diagnostics",
